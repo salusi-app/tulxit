@@ -1,0 +1,51 @@
+// Uji kalkulator CIDR dan data port. Jalankan: npm run check:cidr
+import { eq, throws, finish } from '../formatter/check-util';
+import { analyze, analyzeV4, analyzeV6, containsV4, fmtV6, maskToPrefix, parseV6, rangeToCidrs, splitV4 } from './lib/cidr';
+import { PORTS, filterPorts } from './lib/ports';
+
+const a = analyzeV4('192.168.1.130/26');
+eq('v4 jaringan', [a.network, a.broadcast, a.first, a.last, a.netmask, a.wildcard], ['192.168.1.128', '192.168.1.191', '192.168.1.129', '192.168.1.190', '255.255.255.192', '0.0.0.63']);
+eq('v4 jumlah host', [a.total, a.usable, a.cidr, a.ipClass, a.scope], [64, 62, '192.168.1.128/26', 'C', 'private']);
+eq('v4 mask biner', a.binaryMask, '11111111.11111111.11111111.11000000');
+const b = analyzeV4('10.0.0.1/8');
+eq('v4 /8', [b.network, b.broadcast, b.total, b.usable, b.ipClass], ['10.0.0.0', '10.255.255.255', 16777216, 16777214, 'A']);
+const c = analyzeV4('8.8.8.8');
+eq('v4 tanpa prefix = /32', [c.prefix, c.total, c.usable, c.first, c.scope], [32, 1, 1, '8.8.8.8', 'public']);
+eq('v4 /31 titik-ke-titik', [analyzeV4('10.0.0.0/31').usable, analyzeV4('10.0.0.0/31').first], [2, '10.0.0.0']);
+eq('v4 /0', [analyzeV4('0.0.0.0/0').total, analyzeV4('0.0.0.0/0').broadcast], [4294967296, '255.255.255.255']);
+eq('v4 dengan netmask desimal', analyzeV4('172.16.5.4 255.255.0.0').cidr, '172.16.0.0/16');
+eq('v4 slash + netmask', analyzeV4('172.16.5.4/255.255.240.0').prefix, 20);
+eq('maskToPrefix', [maskToPrefix('255.255.255.0'), maskToPrefix('255.0.255.0'), maskToPrefix('0.0.0.0')], [24, null, 0]);
+eq('ruang lingkup', ['127.0.0.1', '169.254.1.1', '100.64.0.1', '224.0.0.1', '172.20.1.1', '172.32.0.1', '203.0.113.9'].map((x) => analyzeV4(x).scope), ['loopback', 'link-local', 'cgnat', 'multicast', 'private', 'public', 'documentation']);
+throws('oktet > 255', () => analyzeV4('300.1.1.1'), /0–255/);
+throws('bukan ip', () => analyzeV4('abc'), /tidak valid/);
+throws('prefix > 32', () => analyzeV4('1.1.1.1/33'), /0–32/);
+throws('mask bolong', () => analyzeV4('1.1.1.1/255.0.255.0'), /tidak berurutan/);
+const sp = splitV4('192.168.0.0', 24, 26);
+eq('split /24 → /26', [sp.total, sp.subnets], [4, ['192.168.0.0/26', '192.168.0.64/26', '192.168.0.128/26', '192.168.0.192/26']]);
+eq('split dibatasi', splitV4('10.0.0.0', 8, 24).subnets.length, 256);
+throws('split prefix lebih kecil', () => splitV4('10.0.0.0', 24, 16), /antara 24 dan 32/);
+eq('rentang → cidr', rangeToCidrs('192.168.1.5', '192.168.1.20'), ['192.168.1.5/32', '192.168.1.6/31', '192.168.1.8/29', '192.168.1.16/30', '192.168.1.20/32']);
+eq('rentang tepat satu blok', rangeToCidrs('10.0.0.0', '10.0.0.255'), ['10.0.0.0/24']);
+eq('rentang seluruh ruang', rangeToCidrs('0.0.0.0', '255.255.255.255'), ['0.0.0.0/0']);
+eq('contains', [containsV4('10.1.0.0/16', '10.1.200.3'), containsV4('10.1.0.0/16', '10.2.0.1')], [true, false]);
+// IPv6
+eq('v6 kompres', fmtV6(parseV6('2001:0db8:0000:0000:0000:0000:0000:0001')), '2001:db8::1');
+eq('v6 loopback/::', [fmtV6(parseV6('::1')), fmtV6(parseV6('::'))], ['::1', '::']);
+eq('v6 tidak kompres satu nol', fmtV6(parseV6('2001:db8:0:1:1:1:1:1')), '2001:db8:0:1:1:1:1:1');
+eq('v6 ipv4 tail', fmtV6(parseV6('::ffff:192.168.1.1')), '::ffff:c0a8:101');
+const v6 = analyzeV6('2001:db8:abcd::1/48');
+eq('v6 /48', [v6.network, v6.last, v6.total, v6.scope], ['2001:db8:abcd::', '2001:db8:abcd:ffff:ffff:ffff:ffff:ffff', '1208925819614629174706176', 'documentation']);
+eq('v6 ruang lingkup', ['fe80::1', 'fd12::1', 'ff02::1', '::1', '2606:4700::1111'].map((x) => analyzeV6(x).scope), ['link-local', 'unique-local', 'multicast', 'loopback', 'global-unicast']);
+eq('v6 expanded', analyzeV6('::1').expanded, '0000:0000:0000:0000:0000:0000:0000:0001');
+throws('v6 dua ::', () => parseV6('1::2::3'), /tidak valid/);
+throws('v6 prefix > 128', () => analyzeV6('::1/129'), /0–128/);
+eq('analyze memilih jenis', [analyze('1.2.3.4').kind, analyze('::1').kind], ['v4', 'v6']);
+throws('analyze kosong', () => analyze('  '), /Masukkan/);
+// port
+eq('port unik per baris', new Set(PORTS.map((p) => p.port + p.name)).size, PORTS.length);
+eq('cari 5432', filterPorts('5432', false, 0).map((p) => p.name), ['PostgreSQL']);
+eq('cari nama', filterPorts('redis', false, 1)[0].port, '6379');
+eq('filter dev mengecualikan SSH', filterPorts('ssh', true, 0).length, 0);
+eq('cari di deskripsi id', filterPorts('antrean', false, 0).some((p) => p.name.includes('RabbitMQ')), true);
+finish();

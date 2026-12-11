@@ -1,0 +1,126 @@
+import { chromium } from 'playwright';
+import { fileURLToPath } from 'node:url';
+import { dirname as _dn, join as _jn } from 'node:path';
+const HERE = _dn(fileURLToPath(import.meta.url)), BUILD = _jn(HERE, '.build'), ROOT = _jn(HERE, '..', '..');
+let fail = 0;
+const ok = (n, c, info = '') => { if (!c) fail++; console.log(c ? 'PASS' : 'FAIL', n, c ? '' : info); };
+const browser = await chromium.launch();
+const open = async (t) => { const pg = await browser.newPage(); const errs = []; pg.on('pageerror', (e) => errs.push(e.message)); pg.on('console', (m) => m.type() === 'error' && errs.push(m.text())); await pg.goto(`file://${_jn(BUILD, 'page.html')}?t=${t}`); await pg.waitForSelector('#root *'); pg.errs = errs; return pg; };
+
+// ---- Generator
+let pg = await open('generator');
+let out = await pg.inputValue('textarea[aria-label^="Hasil"]');
+ok('generator: 10 UUID v4 saat dibuka', out.split('\n').length === 10 && /^[0-9a-f-]{36}$/.test(out.split('\n')[0]), out);
+await pg.selectOption('select >> nth=0', 'ulid'); await pg.click('text=Buat');
+out = await pg.inputValue('textarea[aria-label^="Hasil"]');
+ok('generator: ULID 26 karakter', out.split('\n').every((x) => x.length === 26), out);
+await pg.fill('input[aria-label^="Jumlah"]', '5000'); await pg.click('text=Buat');
+ok('generator: dibatasi 1000', (await pg.inputValue('textarea[aria-label^="Hasil"]')).split('\n').length === 1000);
+await pg.selectOption('select >> nth=0', 'nanoid'); await pg.fill('input[aria-label="Panjang NanoID"]', '8'); await pg.fill('input[aria-label="Jumlah ID (maks 1.000)"]', '3'); await pg.click('text=Buat');
+ok('generator: nanoid 8 karakter x3', (await pg.inputValue('textarea[aria-label^="Hasil"]')).split('\n').every((x) => x.length === 8));
+await pg.click('role=tab[name="Validasi & ekstrak waktu"]');
+const html = await pg.innerText('table');
+ok('generator: inspeksi UUIDv7 & ULID & KSUID', html.includes('UUID v7') && html.includes('2023-06-') && html.includes('ULID') && html.includes('2016-07-30T23:54:10.259Z') && html.includes('KSUID') && html.includes('2017-10-10T04:00:47.000Z'), html);
+ok('generator: tanpa error konsol', pg.errs.length === 0, pg.errs.join('|'));
+
+// ---- Regex
+pg = await open('regex');
+await pg.waitForSelector('mark');
+ok('regex: 2 sorotan tanggal', (await pg.locator('mark').count()) === 2);
+ok('regex: grup bernama di tabel', (await pg.innerText('table >> nth=0')).includes('tahun'));
+await pg.check('text=Mode replace');
+await pg.waitForFunction(() => document.body.innerText.includes('20/11/2026'));
+ok('regex: replace $<hari>/$<bulan>/$<tahun>', true);
+await pg.fill('input[aria-label="Pola regex"]', '(');
+await pg.waitForSelector('[role=alert]');
+ok('regex: pola salah -> pesan error', (await pg.innerText('[role=alert]')).length > 5);
+await pg.fill('input[aria-label="Pola regex"]', '^(a+)+$');
+await pg.fill('textarea[aria-label="Teks uji"]', 'a'.repeat(40) + 'b');
+const t0 = Date.now();
+await pg.waitForFunction(() => document.body.innerText.includes('Waktu habis'), null, { timeout: 8000 });
+ok('regex: catastrophic backtracking dihentikan worker (halaman tetap responsif)', Date.now() - t0 < 4000, String(Date.now() - t0));
+await pg.fill('input[aria-label="Pola regex"]', '\\d+');
+await pg.fill('textarea[aria-label="Teks uji"]', 'a1 b22');
+await pg.waitForFunction(() => document.body.innerText.includes('2 kecocokan'));
+ok('regex: pulih setelah timeout', true);
+await pg.selectOption('select[aria-label="Pola umum"]', '0');
+await pg.waitForFunction(() => document.body.innerText.includes('budi@contoh.co.id'));
+ok('regex: pola umum Email', (await pg.locator('mark').count()) === 2);
+ok('regex: penjelasan & tabel beda Java tampil', (await pg.textContent('body')).includes('Possessive quantifier') && (await pg.innerText('body')).includes('grup'));
+ok('regex: tanpa error konsol', pg.errs.length === 0, pg.errs.join('|'));
+
+// ---- Diff
+pg = await open('diff');
+await pg.click('button[aria-label="Contoh"]');
+await pg.waitForSelector('[role=status]');
+let s = await pg.innerText('[role=status]');
+ok('diff: JSON beda urutan key diabaikan -> +3 -2 (versi & tool)', /\+3/.test(s) && /2 dihapus/.test(s), s);
+await pg.click('role=tab[name="Teks"]');
+await pg.waitForFunction(() => document.querySelector('[role=status]')?.textContent.includes('+'));
+s = await pg.innerText('[role=status]');
+ok('diff: mode Teks menghitung perbedaan urutan', /\+\d+/.test(s), s);
+ok('diff: sorot karakter', (await pg.locator('.df-ch-add').count()) > 0);
+await pg.fill('textarea[aria-label="Teks A"]', 'sama'); await pg.fill('textarea[aria-label="Teks B"]', 'sama');
+await pg.waitForFunction(() => document.body.innerText.includes('Tidak ada perbedaan'));
+ok('diff: identik', true);
+await pg.click('role=tab[name="YAML"]'); await pg.fill('textarea[aria-label="Teks A"]', 'b: 1\na: [1, 2]'); await pg.fill('textarea[aria-label="Teks B"]', 'a:\n  - 1\n  - 2\nb: 1\n');
+await pg.waitForFunction(() => document.body.innerText.includes('Tidak ada perbedaan'), null, { timeout: 5000 });
+ok('diff: YAML sama secara semantik', true);
+await pg.click('role=tab[name="JSON"]'); await pg.fill('textarea[aria-label="Teks A"]', '{a:'); 
+await pg.waitForSelector('[role=alert]');
+ok('diff: JSON rusak -> pesan', (await pg.innerText('[role=alert]')).includes('JSON tidak valid'));
+ok('diff: tanpa error konsol', pg.errs.length === 0, pg.errs.join('|'));
+
+// ---- JSON -> Kode
+pg = await open('jsoncode');
+await pg.click('button[aria-label="Contoh"]');
+await pg.waitForSelector('pre[aria-label^="Kode"]');
+let code = await pg.innerText('body');
+ok('jsoncode: Java Lombok per kelas', code.includes('Root.java') && code.includes('@Data') && code.includes('Pesanan') && code.includes('private Long orderId;'), code.slice(0, 300));
+await pg.selectOption('select >> nth=0', 'ts');
+await pg.waitForFunction(() => document.body.innerText.includes('z.object'));
+ok('jsoncode: TypeScript + Zod', (await pg.innerText('body')).includes("import { z } from 'zod'") || (await pg.innerText('body')).includes('z.infer'));
+await pg.selectOption('select >> nth=0', 'jsonschema');
+await pg.waitForFunction(() => document.body.innerText.includes('2020-12'));
+ok('jsoncode: JSON Schema', true);
+await pg.fill('textarea[aria-label="JSON contoh"]', '{bukan json');
+await pg.waitForSelector('[role=alert]');
+ok('jsoncode: JSON rusak -> pesan', (await pg.innerText('[role=alert]')).includes('JSON tidak valid'));
+await pg.fill('textarea[aria-label="JSON contoh"]', '[1,2]');
+await pg.waitForFunction(() => document.querySelector('[role=alert]')?.textContent.includes('objek'));
+ok('jsoncode: array primitif -> pesan', true);
+ok('jsoncode: tanpa error konsol', pg.errs.length === 0, pg.errs.join('|'));
+
+// ---- cURL
+pg = await open('curl');
+await pg.click('button[aria-label="Contoh"]');
+await pg.waitForFunction(() => document.querySelector('textarea[aria-label="Kode hasil"]')?.value.includes('fetch'));
+let v = await pg.inputValue('textarea[aria-label="Kode hasil"]');
+ok('curl: fetch dengan JSON.stringify', v.includes('JSON.stringify') && v.includes('"POST"'), v);
+await pg.selectOption('select >> nth=0', 'java-httpclient');
+await pg.waitForFunction(() => document.querySelector('textarea[aria-label="Kode hasil"]')?.value.includes('HttpClient'));
+ok('curl: Java HttpClient', true);
+ok('curl: shell terdeteksi', (await pg.innerText('body')).includes('bash'));
+await pg.fill('textarea[aria-label="Perintah cURL"]', 'ls -la');
+await pg.waitForSelector('[role=alert]');
+ok('curl: bukan curl -> pesan', (await pg.innerText('[role=alert]')).includes('Bukan perintah cURL'));
+await pg.fill('textarea[aria-label="Perintah cURL"]', 'curl ^"https://x.io/a^" ^\n -H ^"A: b^" ^\n --data-raw ^"^{^\\^"k^\\^":1^}^"');
+await pg.waitForFunction(() => document.body.innerText.includes('Windows cmd'));
+ok('curl: deteksi Windows cmd', true);
+await pg.click('role=tab[name="Form → cURL"]');
+v = await pg.inputValue('textarea[aria-label="Perintah cURL"]');
+ok('curl: form -> cURL bash', v.startsWith("curl 'https://api.example.com/v1/users'") && v.includes("--data-raw"), v);
+await pg.check('text=Body multipart/form-data');
+await pg.waitForFunction(() => document.querySelector('textarea[aria-label="Perintah cURL"]')?.value.includes('-F'));
+ok('curl: multipart -> -F', true);
+await pg.fill('input[aria-label="Username"]', 'me'); await pg.fill('input[aria-label="Password"]', 'pw');
+await pg.waitForFunction(() => document.querySelector('textarea[aria-label="Perintah cURL"]')?.value.includes("-u 'me:pw'"));
+ok('curl: basic auth -> -u', true);
+await pg.fill('input[aria-label="URL"]', '');
+await pg.waitForSelector('[role=alert]');
+ok('curl: URL kosong -> pesan', (await pg.innerText('[role=alert]')).includes('URL wajib'));
+ok('curl: tanpa error konsol', pg.errs.length === 0, pg.errs.join('|'));
+
+await browser.close();
+console.log(fail ? `\n${fail} GAGAL` : '\nSemua UI lulus');
+process.exit(fail ? 1 : 0);

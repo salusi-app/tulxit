@@ -1,0 +1,21 @@
+import * as u from './utils';
+const eq=(n:string,a:unknown,b:unknown)=>console.log(JSON.stringify(a)===JSON.stringify(b)?'PASS':'FAIL',n,JSON.stringify(a),JSON.stringify(b));
+eq('offset WIB',u.tzOffsetMs(Date.UTC(2026,0,1),'Asia/Jakarta'),7*3600000);
+eq('offset NY winter',u.tzOffsetMs(Date.UTC(2026,0,1),'America/New_York'),-5*3600000);
+eq('offset NY summer',u.tzOffsetMs(Date.UTC(2026,6,1),'America/New_York'),-4*3600000);
+const w={y:2026,mo:3,d:8,h:12,mi:0,s:0};
+eq('zoned NY DST',u.toWall(u.zonedToEpoch(w,'America/New_York'),'America/New_York'),'2026-03-08T12:00:00');
+eq('iso WIB',u.isoWithOffset(Date.UTC(2026,0,1,0,0,0),'Asia/Jakarta'),'2026-01-01T07:00:00.000+07:00');
+eq('detect s',u.detectInput('1700000000')?.ms,1700000000000);
+eq('detect ms',u.detectInput('1700000000123')?.ms,1700000000123);
+const a={y:2024,mo:1,d:31,h:0,mi:0,s:0},b={y:2024,mo:3,d:1,h:0,mi:0,s:0};
+const d=u.diffWall(a,b);eq('diff 31jan-1mar',[d.years,d.months,d.days,d.totalDays],[0,1,1,30]);
+const d2=u.diffWall({y:2020,mo:5,d:15,h:10,mi:30,s:0},{y:2026,mo:11,d:19,h:9,mi:45,s:30});eq('diff panjang',[d2.years,d2.months,d2.days,d2.hours,d2.minutes,d2.seconds],[6,6,3,23,15,30]);
+const d3=u.diffWall({y:2026,mo:1,d:15,h:0,mi:0,s:0},{y:2026,mo:2,d:10,h:0,mi:0,s:0});eq('diff pinjam jan',[d3.months,d3.days],[0,26]);
+// Senin 2026-11-16 .. Rabu 2026-11-18 (eksklusif) = 2 hari kerja; inklusif = 3
+eq('wd excl',u.workingDays({y:2026,mo:11,d:16,h:0,mi:0,s:0},{y:2026,mo:11,d:18,h:0,mi:0,s:0},new Set()),2);
+eq('wd incl',u.workingDays({y:2026,mo:11,d:16,h:0,mi:0,s:0},u.addDaysWall({y:2026,mo:11,d:18,h:0,mi:0,s:0},1),new Set()),3);
+eq('wd libur',u.workingDays({y:2026,mo:11,d:16,h:0,mi:0,s:0},{y:2026,mo:11,d:21,h:0,mi:0,s:0},new Set(['2026-11-18'])),4);
+eq('add month clamp',u.toWall(u.addDuration({y:2026,mo:1,d:31,h:8,mi:0,s:0},1,'month','Asia/Jakarta'),'Asia/Jakarta'),'2026-02-28T08:00:00');
+eq('sub year',u.toWall(u.addDuration({y:2024,mo:2,d:29,h:8,mi:0,s:0},-1,'year','Asia/Jakarta'),'Asia/Jakarta'),'2023-02-28T08:00:00');
+eq('add hour',u.toWall(u.addDuration({y:2026,mo:1,d:1,h:23,mi:0,s:0},2,'hour','Asia/Jakarta'),'Asia/Jakarta'),'2026-01-02T01:00:00');
